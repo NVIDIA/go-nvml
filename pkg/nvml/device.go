@@ -3437,12 +3437,7 @@ func (device nvmlDevice) GetVgpuTypeSupportedPlacements(vgpuTypeId VgpuTypeId) (
 }
 
 func (vgpuTypeId nvmlVgpuTypeId) GetSupportedPlacements(device Device) (VgpuPlacementList, Return) {
-	var placementList VgpuPlacementList
-	// VgpuPlacementList mirrors nvmlVgpuPlacementList_v2_t, which is what
-	// nvmlVgpuPlacementList_t resolves to, so the stamp has to be 2.
-	placementList.Version = STRUCT_VERSION(placementList, 2)
-	ret := nvmlDeviceGetVgpuTypeSupportedPlacements(nvmlDeviceHandle(device), vgpuTypeId, &placementList)
-	return placementList, ret
+	return vgpuTypeId.getPlacements(device, nvmlDeviceGetVgpuTypeSupportedPlacements)
 }
 
 // nvml.DeviceGetVgpuTypeCreatablePlacements()
@@ -3455,11 +3450,47 @@ func (device nvmlDevice) GetVgpuTypeCreatablePlacements(vgpuTypeId VgpuTypeId) (
 }
 
 func (vgpuTypeId nvmlVgpuTypeId) GetCreatablePlacements(device Device) (VgpuPlacementList, Return) {
-	var placementList VgpuPlacementList
-	// Same as GetSupportedPlacements above.
-	placementList.Version = STRUCT_VERSION(placementList, 2)
-	ret := nvmlDeviceGetVgpuTypeCreatablePlacements(nvmlDeviceHandle(device), vgpuTypeId, &placementList)
-	return placementList, ret
+	return vgpuTypeId.getPlacements(device, nvmlDeviceGetVgpuTypeCreatablePlacements)
+}
+
+// getPlacements calls the given placement query with a caller-allocated buffer for the placement IDs, as NVML requires.
+// On success, PlacementIds in the returned list points to Go-allocated memory holding Count entries.
+// NOTE: This method does not support taking in "mode" as an input parameter. This is a tradeoff we are making to not
+// introduce a breaking change in the public API. "mode" defaults to NVML_VGPU_PGPU_HETEROGENEOUS_MODE when unspecified.
+func (vgpuTypeId nvmlVgpuTypeId) getPlacements(device Device, nvmlFunc func(nvmlDevice, nvmlVgpuTypeId, *VgpuPlacementList) Return) (VgpuPlacementList, Return) {
+	// NVML sizes the buffer by the maximum number of instances of the vGPU type. If that is unavailable, start with
+	// a single entry, since NVML only documents undersized buffers and not a NULL one.
+	count := uint32(1)
+	if maxInstances, ret := vgpuTypeId.GetMaxInstances(device); ret == SUCCESS && maxInstances > 0 {
+		count = uint32(maxInstances)
+	}
+
+	// On ERROR_INSUFFICIENT_SIZE, NVML reports the required size in Count, so retry with a buffer of that size.
+	// The number of attempts is bounded in case the required size keeps changing between calls.
+	for attempt := 0; attempt < 3; attempt++ {
+		var placementList VgpuPlacementList
+		// VgpuPlacementList mirrors nvmlVgpuPlacementList_v2_t, which is what
+		// nvmlVgpuPlacementList_t resolves to, so the stamp has to be 2.
+		placementList.Version = STRUCT_VERSION(placementList, 2)
+		placementList.Count = count
+		placementIds := make([]uint32, count)
+		placementList.PlacementIds = &placementIds[0]
+
+		var pinner runtime.Pinner
+		pinner.Pin(&placementIds[0])
+		ret := nvmlFunc(nvmlDeviceHandle(device), vgpuTypeId, &placementList)
+		pinner.Unpin()
+
+		if ret == ERROR_INSUFFICIENT_SIZE && placementList.Count > count {
+			count = placementList.Count
+			continue
+		}
+		if ret != SUCCESS {
+			return VgpuPlacementList{}, ret
+		}
+		return placementList, ret
+	}
+	return VgpuPlacementList{}, ERROR_INSUFFICIENT_SIZE
 }
 
 // nvml.DeviceSetVgpuCapabilities()
