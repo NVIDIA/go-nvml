@@ -1972,8 +1972,17 @@ func (device nvmlDevice) GetFieldValues(values []FieldValue) Return {
 	if valuesCount == 0 {
 		return ERROR_INVALID_ARGUMENT
 	}
-	return nvmlDeviceGetFieldValues(device, int32(valuesCount), &values[0])
+	// Drivers including 595.91.07 and 580.178.04 may access one extra entry during NVLink queries.
+	buffer := make([]FieldValue, valuesCount+1)
+	copy(buffer, values)
+	buffer[valuesCount].NvmlReturn = uint32(ERROR_INVALID_ARGUMENT)
+	ret := nvmlDeviceGetFieldValuesFn(device, int32(valuesCount), &buffer[0])
+	copy(values, buffer[:valuesCount])
+	return ret
 }
+
+// `nvmlDeviceGetFieldValuesFn` allows us to override this for testing.
+var nvmlDeviceGetFieldValuesFn = nvmlDeviceGetFieldValues
 
 // nvml.DeviceGetVirtualizationMode()
 func (l *library) DeviceGetVirtualizationMode(device Device) (GpuVirtualizationMode, Return) {
