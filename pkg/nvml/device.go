@@ -3387,7 +3387,18 @@ func (l *library) DeviceGetGpuFabricInfo_v4(device Device) (GpuFabricInfo_v4, Re
 
 func (device nvmlDevice) GetGpuFabricInfo_v4() (GpuFabricInfo_v4, Return) {
 	var info GpuFabricInfo_v4
-	ret := nvmlDeviceGetGpuFabricInfo_v4(device, &info)
+	ret := deviceGetGpuFabricInfo_v4(device, &info)
+	return info, ret
+}
+
+// nvml.DeviceGetGpuFabricInfo_v5()
+func (l *library) DeviceGetGpuFabricInfo_v5(device Device) (GpuFabricInfo_v5, Return) {
+	return device.GetGpuFabricInfo_v5()
+}
+
+func (device nvmlDevice) GetGpuFabricInfo_v5() (GpuFabricInfo_v5, Return) {
+	var info GpuFabricInfo_v5
+	ret := deviceGetGpuFabricInfo_v5(device, &info)
 	return info, ret
 }
 
